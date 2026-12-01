@@ -140,7 +140,7 @@ export async function runMonitoring(
               message: `The previous forecast (${Number(prior.predicted_demand).toFixed(0)}) is ${(err * 100).toFixed(0)}% off current demand (${actual.toFixed(0)}).`,
               item_id: item.id,
               hospital_id: hospitalId,
-              metadata: { previous_forecast: Number(prior.predicted_demand), current_demand: actual, error_pct: Math.round(err * 100) },
+              metadata: { previous_forecast: Math.round(Number(prior.predicted_demand)), current_demand: Math.round(actual), error_pct: Math.round(err * 100) },
             });
           }
         }

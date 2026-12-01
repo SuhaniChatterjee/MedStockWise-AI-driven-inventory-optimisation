@@ -1,5 +1,5 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
 import { DemoResultRow } from "./DemoDataTable";
 
 interface PredictionChartProps {
@@ -7,14 +7,15 @@ interface PredictionChartProps {
 }
 
 export function PredictionChart({ data }: PredictionChartProps) {
-  // Forecast demand over the restock lead time vs stock on hand. (This used
-  // to plot an "actual usage" line that fell back to predicted * 0.9 when no
-  // real observation existed -- a fabricated series. Only real values now.)
+  // Forecast demand over the restock lead time vs stock on hand, per item.
+  // Items are separate categories, so bars (not a line) are the honest form.
+  // Only real values are plotted -- an earlier version invented an "actual
+  // usage" series (predicted * 0.9) when no observation existed.
   const chartData = data.slice(0, 10).map((item, idx) => {
     const stock = Number(item.feature_values?.current_stock);
     return {
-      name: item.inventory_items?.item_name?.substring(0, 15) || `Item ${idx + 1}`,
-      predicted: item.predicted_demand || 0,
+      name: item.inventory_items?.item_name?.replace(/\s*\(.*\)$/, "").substring(0, 18) || `Item ${idx + 1}`,
+      predicted: Math.round(item.predicted_demand || 0),
       stock: Number.isFinite(stock) ? stock : null,
     };
   });
@@ -24,33 +25,21 @@ export function PredictionChart({ data }: PredictionChartProps) {
       <CardHeader>
         <CardTitle>Forecast Demand vs Stock on Hand</CardTitle>
         <CardDescription>
-          Demand expected over each item's restock lead time, against what is in stock now
+          Demand expected over each item's restock lead time, against what is in stock now. Where the
+          forecast bar approaches the stock bar, the item needs reordering.
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <ResponsiveContainer width="100%" height={300}>
-          <LineChart data={chartData}>
-            <CartesianGrid strokeDasharray="3 3" />
-            <XAxis dataKey="name" angle={-45} textAnchor="end" height={100} />
-            <YAxis />
+        <ResponsiveContainer width="100%" height={320}>
+          <BarChart data={chartData} barGap={2}>
+            <CartesianGrid strokeDasharray="3 3" vertical={false} />
+            <XAxis dataKey="name" angle={-35} textAnchor="end" height={90} interval={0} fontSize={12} />
+            <YAxis fontSize={12} />
             <Tooltip />
-            <Legend />
-            <Line
-              type="monotone"
-              dataKey="predicted"
-              stroke="hsl(var(--primary))"
-              strokeWidth={2}
-              name="Forecast Demand (lead time)"
-            />
-            <Line
-              type="monotone"
-              dataKey="stock"
-              stroke="hsl(var(--warning))"
-              strokeWidth={2}
-              name="Stock on Hand"
-              connectNulls
-            />
-          </LineChart>
+            <Legend verticalAlign="top" height={32} />
+            <Bar dataKey="predicted" name="Forecast demand (lead time)" fill="hsl(var(--primary))" radius={[4, 4, 0, 0]} />
+            <Bar dataKey="stock" name="Stock on hand" fill="hsl(var(--warning))" radius={[4, 4, 0, 0]} />
+          </BarChart>
         </ResponsiveContainer>
       </CardContent>
     </Card>

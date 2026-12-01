@@ -38,21 +38,26 @@ export default function CostOptimization() {
       .from("cost_optimization")
       .select(`
         *,
-        inventory_items(item_name, current_stock)
+        inventory_items(item_name, current_stock, min_required)
       `)
       .order("calculation_date", { ascending: false });
 
     if (data) {
       const formatted = data.map((opt) => {
-        const joinedItem = opt.inventory_items as { item_name: string; current_stock: number } | null;
+        const joinedItem = opt.inventory_items as
+          | { item_name: string; current_stock: number; min_required: number }
+          | null;
+        const stock = joinedItem?.current_stock;
+        // Reorder when stock has reached the EOQ reorder point OR is already
+        // below the hospital's own minimum level (the reorder point is driven
+        // by lead-time demand and can sit below a policy minimum).
+        const atReorderPoint = opt.reorder_point != null && stock != null && stock <= opt.reorder_point;
+        const belowMinimum = stock != null && joinedItem?.min_required != null && stock < joinedItem.min_required;
         return {
           ...opt,
           item_name: joinedItem?.item_name,
-          current_stock: joinedItem?.current_stock,
-          should_reorder:
-            opt.reorder_point != null &&
-            joinedItem?.current_stock != null &&
-            joinedItem.current_stock <= opt.reorder_point,
+          current_stock: stock,
+          should_reorder: atReorderPoint || belowMinimum,
         };
       });
       // One row per item: every "Run" appends a new row per item, and summing
