@@ -109,8 +109,9 @@ Ventilator,Equipment,200,100,500,25,10,3000.00,SafetyFirst Ltd`;
                 This demo calls the same prediction service the live app uses (see{" "}
                 <code className="text-xs">services/prediction-api</code>), which serves the trained model
                 from <code className="text-xs">ml/train_global.py</code>. Predictions are based on historical
-                usage patterns, lead times, and stock levels, with real per-prediction feature
-                contributions shown for transparency.
+                usage patterns, lead times, and stock levels. Each forecast shows how it was built: the
+                item's baseline usage, the model's seasonal multiplier for its demand pattern and
+                climate, and the restock lead time.
               </CardDescription>
             </div>
           </div>
