@@ -63,3 +63,47 @@ def test_leap_day_is_clamped(model):
     # day-of-year 366 must not index past the 365-length curve.
     r = model.predict(_req(demand_category="allergy", prediction_date="2024-12-31"))
     assert r["seasonal_multiplier"] > 0
+
+
+def test_new_hospitals_are_served_without_retraining(model):
+    """Zero-shot onboarding: one loaded model serves hospitals of any size and
+    climate. Nothing hospital-specific is in the request schema, demand scales
+    with each item's own baseline, and the model artifacts are never touched."""
+    import hashlib
+
+    curves = Path(__file__).resolve().parents[2] / "ml" / "models" / "seasonal_multipliers.json"
+    before = hashlib.sha256(curves.read_bytes()).hexdigest()
+
+    assert not any("hospital" in f for f in PredictionRequest.model_fields)
+
+    small_tropical = model.predict(_req(avg_usage_per_day=4, region="tropical",
+                                        demand_category="allergy", prediction_date="2026-04-10"))
+    large_tropical = model.predict(_req(avg_usage_per_day=400, region="tropical",
+                                        demand_category="allergy", prediction_date="2026-04-10"))
+    large_temperate = model.predict(_req(avg_usage_per_day=400, region="temperate",
+                                         demand_category="allergy", prediction_date="2026-04-10"))
+
+    # Same seasonal shape regardless of size -> forecasts scale exactly 100x.
+    assert small_tropical["seasonal_multiplier"] == large_tropical["seasonal_multiplier"]
+    assert large_tropical["estimated_demand"] == pytest.approx(100 * small_tropical["estimated_demand"], rel=1e-3)
+    # Climate is context, not identity: a different region picks a different curve.
+    assert large_tropical["seasonal_multiplier"] != large_temperate["seasonal_multiplier"]
+
+    assert hashlib.sha256(curves.read_bytes()).hexdigest() == before
+
+
+@pytest.mark.parametrize("stock,minimum,usage,lead", [
+    (180, 200, 8, 20),     # already below minimum
+    (450, 200, 55, 7),     # above minimum, but lead-time demand eats the buffer
+    (2000, 200, 10, 5),    # comfortably stocked
+    (0, 0, 0, 0),          # degenerate item
+])
+def test_restock_covers_shortfall_and_matches_risk(model, stock, minimum, usage, lead):
+    """Restock must never be smaller than the current shortfall, and should be
+    non-zero exactly when the model flags a shortage risk."""
+    r = model.predict(_req(current_stock=stock, min_required=minimum,
+                           avg_usage_per_day=usage, restock_lead_time=lead))
+    assert r["replenishment_needs"] >= r["inventory_shortfall"]
+    assert (r["replenishment_needs"] > 0) == r["shortage_risk"]
+    expected = max(0.0, r["estimated_demand"] + minimum - stock)
+    assert r["replenishment_needs"] == pytest.approx(expected, abs=0.01)

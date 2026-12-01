@@ -42,7 +42,8 @@ function predictWithFallbackFormula(item: ItemLike, region: string): PredictionR
   return {
     estimated_demand,
     inventory_shortfall: Math.max(0, item.min_required - item.current_stock),
-    replenishment_needs: Math.max(0, estimated_demand - item.current_stock),
+    // Same rule as the ML service: cover lead-time demand and end at min_required.
+    replenishment_needs: Math.max(0, estimated_demand + item.min_required - item.current_stock),
     seasonal_multiplier: 1,
     demand_category: (item as { demand_category?: string }).demand_category ?? "general",
     region,
@@ -222,6 +223,9 @@ serve(async (req) => {
             min_required: item.min_required,
             avg_usage_per_day: item.avg_usage_per_day,
             restock_lead_time: item.restock_lead_time,
+            shortfall: prediction.inventory_shortfall,
+            replenishment_needs: prediction.replenishment_needs,
+            shortage_risk: prediction.shortage_risk,
             model_source: prediction.model_source,
             demand_category: prediction.demand_category,
             region: prediction.region,
