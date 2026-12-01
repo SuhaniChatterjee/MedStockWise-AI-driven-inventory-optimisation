@@ -45,6 +45,10 @@ If migrating to yet another project in the future, repeat this against the new `
 supabase secrets set PREDICTION_API_URL=https://medstockwise-prediction-api.onrender.com
 supabase secrets set PREDICTION_API_KEY=<the key generated when deploying the prediction API>
 supabase secrets set RESEND_API_KEY=<your Resend API key>
+# Drift-triggered retraining (see supabase/functions/_shared/retrain.ts).
+# Fine-grained GitHub token scoped to this repository only, Contents: read & write.
+supabase secrets set GITHUB_DISPATCH_TOKEN=<token>
+supabase secrets set GITHUB_REPOSITORY=SuhaniChatterjee/MedStockWise-AI-driven-inventory-optimisation
 # Optional, defaults to onboarding@resend.dev (Resend's shared sandbox sender):
 supabase secrets set ALERT_EMAIL_FROM="MedStock Wise <alerts@yourdomain.com>"
 ```
@@ -72,7 +76,11 @@ VITE_SUPABASE_URL=https://umnvrftxfxaunofkwbgh.supabase.co
 
 Deployed via `vercel --prod`. Vercel's Git integration is connected to `SuhaniChatterjee/MedStockWise-AI-driven-inventory-optimisation` (this repo's actual current name/location -- it was previously connected to an older, unrelated one-shot export repo), production branch `main` -- future pushes to `main` will auto-deploy.
 
-## 4. CI
+## 4. Keeping the free tier awake
+
+`.github/workflows/keep-alive.yml` pings Supabase and the prediction API every 3 days. Add the repository secret `SUPABASE_PUBLISHABLE_KEY` (the public anon/publishable key the frontend already ships). GitHub disables scheduled workflows in repositories with no activity for 60 days, so re-enable it from the Actions tab if that happens.
+
+## 5. CI
 
 `.github/workflows/ci.yml` runs on every push/PR to `main`: frontend typecheck/lint/test/build, ML pipeline pytest, and a prediction-api import smoke test. No deploy step is wired into CI -- deployment above is manual.
 
@@ -90,5 +98,7 @@ Deployed via `vercel --prod`. Vercel's Git integration is connected to `SuhaniCh
 - [x] `PREDICTION_API_URL`/`PREDICTION_API_KEY` secrets set on the Supabase project
 - [x] `RESEND_API_KEY` set on the Supabase project; Resend integration verified via direct API call
 - [x] Global weather-informed model live on the prediction API; seasonal effect verified directly (Jan vs Jul respiratory demand)
-- [ ] Confirm `model_source: "ml_service"` end-to-end via a real logged-in "Run Predictions" click in the live app (every link verified independently; only the authenticated round-trip is untested)
-- [ ] Trigger a real low-stock alert (edit an item's stock down) to see the email flow end-to-end
+- [x] Confirm `model_source: "ml_service"` end-to-end via a real logged-in "Run Predictions" click in the live app
+- [ ] Apply `20261201120000_tenant_isolation_hardening.sql` (`supabase db push`) and redeploy the edge functions
+- [ ] Set `GITHUB_DISPATCH_TOKEN` / `GITHUB_REPOSITORY`, then confirm a drift alert starts the retrain workflow
+- [x] Trigger a real critical-stock alert (edit an item's stock down) and see it raised in Alerts
