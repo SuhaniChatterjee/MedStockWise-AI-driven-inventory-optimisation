@@ -1,19 +1,23 @@
 name: Retrain demand model
 
-# The "continuous learning without per-hospital retraining" loop:
-#   1. In-app monitoring (_shared/monitoring.ts) raises data_drift alerts when a
-#      hospital's real usage diverges from its baseline -- the signal that the
-#      global model may be stale.
-#   2. This workflow is the actuator: it regenerates the model + seasonal curves
-#      from the (updated) data, commits the new artifacts, and redeploys the
-#      prediction API. Trigger it manually when drift alerts warrant it, or let
-#      the weekly schedule run it (continual training).
+# The continuous-learning loop, closed end to end:
+#   1. run-predictions (supabase/functions) runs monitoring, which raises
+#      data_drift alerts when a hospital's real usage diverges from its
+#      baseline -- the signal that the global model may be stale.
+#   2. supabase/functions/_shared/retrain.ts turns those alerts into a GitHub
+#      repository_dispatch ("drift-detected"), rate-limited to one per 24h.
+#   3. This workflow is the actuator: it regenerates the model + seasonal
+#      curves, re-runs the ML tests as a gate, commits the new artifacts and
+#      redeploys the prediction API.
+# It also runs weekly and can be started by hand.
 #
 # Note: the model is GLOBAL and zero-shot, so this never retrains "per
-# hospital" -- a new hospital never triggers a retrain. Retraining only
-# refreshes the shared seasonal patterns as the underlying data evolves.
+# hospital" -- a new hospital never triggers a retrain. Retraining refreshes
+# the shared seasonal patterns as the underlying data evolves.
 
 on:
+  repository_dispatch:
+    types: [drift-detected]
   workflow_dispatch: {}
   schedule:
     - cron: "0 3 * * 1" # 03:00 UTC every Monday
@@ -21,11 +25,28 @@ on:
 permissions:
   contents: write # to commit refreshed model artifacts
 
+concurrency:
+  group: retrain
+  cancel-in-progress: false
+
 jobs:
   retrain:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+
+      - name: Log trigger
+        # Passed via env, never interpolated into the script: the payload
+        # carries user-entered item names (script-injection safe).
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DRIFT_PAYLOAD: ${{ toJson(github.event.client_payload) }}
+        run: |
+          echo "Triggered by: $EVENT_NAME"
+          if [ "$EVENT_NAME" = "repository_dispatch" ]; then
+            echo "Drift payload: $DRIFT_PAYLOAD"
+          fi
 
       - uses: actions/setup-python@v5
         with:

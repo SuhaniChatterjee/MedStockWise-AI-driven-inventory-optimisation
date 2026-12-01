@@ -4,7 +4,8 @@ import { corsHeaders, jsonResponse } from "../_shared/cors.ts";
 import { createServiceRoleClient, getHospitalId, requireUser, userHasAnyRole } from "../_shared/auth.ts";
 import { itemLikeSchema, parseOrError, uuidSchema } from "../_shared/validation.ts";
 import { sendAlertEmails } from "../_shared/email.ts";
-import { runMonitoring } from "../_shared/monitoring.ts";
+import { runMonitoring, type MonitorAlert } from "../_shared/monitoring.ts";
+import { maybeTriggerRetrain } from "../_shared/retrain.ts";
 
 const predictionInputSchema = z.object({
   item_id: uuidSchema.optional(),
@@ -179,7 +180,7 @@ serve(async (req) => {
     }
 
     const predictions = [];
-    const alerts = [];
+    const alerts: MonitorAlert[] = [];
 
     for (const item of items) {
       const prediction = await predictItem(item, region);
@@ -281,6 +282,11 @@ serve(async (req) => {
     const monitorAlerts = await runMonitoring(supabase, hospitalId, items);
     alerts.push(...monitorAlerts);
 
+    // Drift-triggered retraining: if monitoring saw demand drift, start the
+    // retrain workflow (rate-limited by a global cooldown; see retrain.ts).
+    const retrain = await maybeTriggerRetrain(supabase, hospitalId, monitorAlerts);
+    if (retrain.alert) alerts.push(retrain.alert);
+
     // Batch insert alerts
     if (alerts.length > 0) {
       await supabase.from('alerts_history').insert(alerts);
@@ -293,6 +299,7 @@ serve(async (req) => {
       success: true,
       predictions,
       alerts_generated: alerts.length,
+      retrain: { triggered: retrain.triggered, reason: retrain.reason },
       model_version: activeModel.model_version,
     });
   } catch (error) {
