@@ -291,18 +291,28 @@ serve(async (req) => {
     const retrain = await maybeTriggerRetrain(supabase, hospitalId, monitorAlerts);
     if (retrain.alert) alerts.push(retrain.alert);
 
-    // Batch insert alerts
-    if (alerts.length > 0) {
-      await supabase.from('alerts_history').insert(alerts);
-      await sendAlertEmails(supabase, hospitalId, alerts);
+    // Don't repeat an alert that is still unread: every run re-evaluates the
+    // same conditions (e.g. an item expiring soon), which used to add a fresh
+    // duplicate alert -- and email -- on each run.
+    const { data: openAlerts } = await supabase
+      .from('alerts_history')
+      .select('alert_type, item_id')
+      .eq('hospital_id', hospitalId)
+      .eq('is_read', false);
+    const open = new Set((openAlerts ?? []).map((a: { alert_type: string; item_id: string | null }) => `${a.alert_type}:${a.item_id}`));
+    const newAlerts = alerts.filter((a) => !open.has(`${a.alert_type}:${a.item_id}`));
+
+    if (newAlerts.length > 0) {
+      await supabase.from('alerts_history').insert(newAlerts);
+      await sendAlertEmails(supabase, hospitalId, newAlerts);
     }
 
-    console.log(`Generated ${predictions.length} predictions and ${alerts.length} alerts`);
+    console.log(`Generated ${predictions.length} predictions and ${newAlerts.length} new alerts`);
 
     return jsonResponse({
       success: true,
       predictions,
-      alerts_generated: alerts.length,
+      alerts_generated: newAlerts.length,
       retrain: { triggered: retrain.triggered, reason: retrain.reason },
       model_version: activeModel.model_version,
     });
