@@ -6,6 +6,7 @@ import { DollarSign, TrendingDown, Package, AlertTriangle, Play, Download } from
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 import { exportToCsv } from "@/lib/csv-export";
+import { latestPerItem } from "@/lib/latest-per-item";
 
 interface CostOptimization {
   id: string;
@@ -54,7 +55,9 @@ export default function CostOptimization() {
             joinedItem.current_stock <= opt.reorder_point,
         };
       });
-      setOptimizations(formatted);
+      // One row per item: every "Run" appends a new row per item, and summing
+      // the whole history inflated the totals with each run.
+      setOptimizations(latestPerItem(formatted, (o) => o.calculation_date));
     }
     setLoading(false);
   };
