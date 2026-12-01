@@ -115,14 +115,20 @@ export async function runMonitoring(
       // was already inserted before monitoring; skip it and compare the prior).
       const { data: prior } = await supabase
         .from("prediction_history")
-        .select("predicted_demand")
+        .select("predicted_demand, feature_contributions")
         .eq("item_id", item.id)
         .order("created_at", { ascending: false })
         .range(1, 1)
         .maybeSingle();
 
       if (prior) {
-        const actual = item.avg_usage_per_day * item.restock_lead_time;
+        // Compare like with like: the prior forecast included a seasonal
+        // multiplier, so apply the same multiplier to the demand implied by
+        // the item's CURRENT usage. Comparing against raw usage x lead time
+        // flagged every seasonal item on every run even when nothing changed.
+        const contributions = prior.feature_contributions as { seasonal_multiplier?: number } | null;
+        const priorMultiplier = Number(contributions?.seasonal_multiplier ?? 1) || 1;
+        const actual = item.avg_usage_per_day * item.restock_lead_time * priorMultiplier;
         if (actual > 0) {
           const err = Math.abs(Number(prior.predicted_demand) - actual) / actual;
           const threshold = errCfg?.threshold_value ?? 0.2;
