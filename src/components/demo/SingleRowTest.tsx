@@ -8,22 +8,35 @@ import { Play, Copy, Sparkles } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { Badge } from "@/components/ui/badge";
-import { Progress } from "@/components/ui/progress";
 
 interface SingleRowPredictionResult {
   estimated_demand: number;
   inventory_shortfall: number;
   replenishment_needs: number;
-  feature_contributions: Record<string, number>;
+  seasonal_multiplier?: number;
+  demand_category?: string;
+  region?: string;
+  confidence?: number;
+  shortage_risk?: boolean | null;
+  model_source?: "ml_service" | "fallback_formula";
   model_version?: string;
 }
+
+const DEMAND_CATEGORIES: { value: string; label: string }[] = [
+  { value: "general", label: "General (no seasonality)" },
+  { value: "respiratory_airway", label: "Respiratory / airway" },
+  { value: "allergy", label: "Allergy" },
+  { value: "analgesic", label: "Analgesic" },
+  { value: "anti_inflammatory", label: "Anti-inflammatory" },
+  { value: "sedative", label: "Sedative" },
+];
 
 export function SingleRowTest() {
   const { toast } = useToast();
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<SingleRowPredictionResult | null>(null);
   const [formData, setFormData] = useState({
-    item_name: "Surgical Gloves (Size M)",
+    item_name: "Salbutamol Inhalers",
     item_type: "Consumable",
     current_stock: "450",
     min_required: "200",
@@ -31,7 +44,8 @@ export function SingleRowTest() {
     avg_usage_per_day: "55",
     restock_lead_time: "7",
     unit_cost: "2.50",
-    vendor_name: "MedSupply Inc"
+    vendor_name: "MedSupply Inc",
+    demand_category: "respiratory_airway",
   });
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -47,7 +61,7 @@ export function SingleRowTest() {
             current_stock: parseInt(formData.current_stock),
             min_required: parseInt(formData.min_required),
             max_capacity: parseInt(formData.max_capacity),
-            avg_usage_per_day: parseInt(formData.avg_usage_per_day),
+            avg_usage_per_day: parseFloat(formData.avg_usage_per_day),
             restock_lead_time: parseInt(formData.restock_lead_time),
             unit_cost: parseFloat(formData.unit_cost)
           }
@@ -126,6 +140,25 @@ export function SingleRowTest() {
                   <SelectContent>
                     <SelectItem value="Equipment">Equipment</SelectItem>
                     <SelectItem value="Consumable">Consumable</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="demand_category">Demand Pattern</Label>
+                <Select
+                  value={formData.demand_category}
+                  onValueChange={(value) => setFormData({ ...formData, demand_category: value })}
+                >
+                  <SelectTrigger id="demand_category">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {DEMAND_CATEGORIES.map((c) => (
+                      <SelectItem key={c.value} value={c.value}>
+                        {c.label}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
@@ -245,42 +278,45 @@ export function SingleRowTest() {
             <div className="space-y-2">
               <h4 className="font-semibold flex items-center gap-2">
                 <Sparkles className="h-4 w-4" />
-                Top Contributing Features
+                How this forecast was built
               </h4>
-              <div className="space-y-2">
-                {result.feature_contributions && (() => {
-                  const entries = Object.entries(result.feature_contributions) as [string, number][];
-                  // Feature contributions come back in raw target units (LightGBM
-                  // per-prediction contributions), not pre-normalized fractions --
-                  // show each feature's share of this prediction's total absolute
-                  // contribution rather than assuming a 0-1 scale.
-                  const totalAbs = entries.reduce((sum, [, v]) => sum + Math.abs(v), 0) || 1;
-                  return entries
-                    .map(([name, value]) => ({
-                      name: name.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase()),
-                      rawValue: value,
-                      relativePct: (Math.abs(value) / totalAbs) * 100,
-                    }))
-                    .sort((a, b) => b.relativePct - a.relativePct)
-                    .slice(0, 3)
-                    .map((feature, idx) => (
-                      <div key={idx} className="space-y-1">
-                        <div className="flex items-center justify-between text-sm">
-                          <span className="font-medium">{feature.name}</span>
-                          <Badge variant="outline">
-                            {feature.rawValue >= 0 ? '+' : ''}{feature.rawValue.toFixed(2)} ({feature.relativePct.toFixed(1)}%)
-                          </Badge>
-                        </div>
-                        <Progress value={feature.relativePct} className="h-2" />
+              {(() => {
+                const usage = parseFloat(formData.avg_usage_per_day) || 0;
+                const lead = parseInt(formData.restock_lead_time) || 0;
+                const mult = result.seasonal_multiplier ?? 1;
+                const rows: [string, string][] = [
+                  ["Baseline usage / day", usage.toFixed(1)],
+                  [
+                    `Seasonal multiplier (${result.demand_category ?? formData.demand_category}, ${result.region ?? "temperate"}, today)`,
+                    `x ${mult.toFixed(3)}`,
+                  ],
+                  ["Restock lead time", `x ${lead} days`],
+                  ["Forecast demand over lead time", `= ${result.estimated_demand?.toFixed(0)}`],
+                ];
+                return (
+                  <div className="rounded-lg border divide-y text-sm">
+                    {rows.map(([label, value]) => (
+                      <div key={label} className="flex items-center justify-between px-3 py-2">
+                        <span className="text-muted-foreground">{label}</span>
+                        <span className="font-mono font-medium">{value}</span>
                       </div>
-                    ));
-                })()}
+                    ))}
+                  </div>
+                );
+              })()}
+              <div className="flex flex-wrap gap-2">
+                <Badge variant={result.shortage_risk ? "destructive" : "outline"}>
+                  {result.shortage_risk ? "Shortage risk before restock arrives" : "No shortage risk"}
+                </Badge>
+                <Badge variant="outline">
+                  {result.model_source === "ml_service"
+                    ? `Global model ${result.model_version ?? ""}`.trim()
+                    : "Fallback formula (model service unavailable)"}
+                </Badge>
               </div>
-            </div>
-
-            <div className="p-3 bg-muted rounded-lg">
-              <p className="text-xs font-mono overflow-auto max-h-40">
-                {JSON.stringify(result, null, 2)}
+              <p className="text-xs text-muted-foreground">
+                The global LightGBM model's seasonal curves set the multiplier for this demand pattern and
+                climate; the item's own usage sets the scale, so the same model serves any hospital.
               </p>
             </div>
           </CardContent>

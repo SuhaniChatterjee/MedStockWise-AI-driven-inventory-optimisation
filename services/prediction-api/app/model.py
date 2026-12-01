@@ -63,7 +63,10 @@ class DemandModel:
         predicted_usage = req.avg_usage_per_day * multiplier
         estimated_demand = predicted_usage * req.restock_lead_time
         inventory_shortfall = max(0.0, req.min_required - req.current_stock)
-        replenishment_needs = max(0.0, estimated_demand - req.current_stock)
+        # Order enough to cover demand over the restock lead time AND still be
+        # at the minimum level when the delivery lands. Always >= the current
+        # shortfall, and > 0 exactly when shortage_risk is true below.
+        replenishment_needs = max(0.0, estimated_demand + req.min_required - req.current_stock)
 
         buffer = req.current_stock - req.min_required
         risk_ratio = estimated_demand / max(buffer, 1)

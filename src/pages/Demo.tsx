@@ -13,6 +13,7 @@ import { SingleRowTest } from "@/components/demo/SingleRowTest";
 import { DemoDataTable, DemoResultRow } from "@/components/demo/DemoDataTable";
 import { ModelMetrics } from "@/components/demo/ModelMetrics";
 import { PredictionChart } from "@/components/demo/PredictionChart";
+import { latestPerItem } from "@/lib/latest-per-item";
 
 interface ModelInfo {
   model_version: string;
@@ -58,9 +59,9 @@ export default function Demo() {
         inventory_items(item_name, item_type)
       `)
       .order("created_at", { ascending: false })
-      .limit(20);
-    
-    if (data) setSampleData(data as unknown as DemoResultRow[]);
+      .limit(200);
+
+    if (data) setSampleData(latestPerItem(data, (r) => r.created_at) as unknown as DemoResultRow[]);
   };
 
   const downloadTemplate = () => {
@@ -107,7 +108,7 @@ Ventilator,Equipment,200,100,500,25,10,3000.00,SafetyFirst Ltd`;
               <CardDescription className="mt-2">
                 This demo calls the same prediction service the live app uses (see{" "}
                 <code className="text-xs">services/prediction-api</code>), which serves the trained model
-                from <code className="text-xs">ml/train.py</code>. Predictions are based on historical
+                from <code className="text-xs">ml/train_global.py</code>. Predictions are based on historical
                 usage patterns, lead times, and stock levels, with real per-prediction feature
                 contributions shown for transparency.
               </CardDescription>

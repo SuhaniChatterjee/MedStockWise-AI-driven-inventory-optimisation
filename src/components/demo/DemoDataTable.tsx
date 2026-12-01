@@ -8,8 +8,9 @@ export interface DemoResultRow {
   predicted_demand?: number | null;
   inventory_items?: { item_name?: string; item_type?: string } | null;
   feature_values?: {
-    shortfall?: number;
-    replenishment_needs?: number;
+    shortfall?: number | string;
+    replenishment_needs?: number | string;
+    shortage_risk?: boolean | null;
     [key: string]: unknown;
   } | null;
 }
@@ -42,7 +43,9 @@ export function DemoDataTable({ data }: DemoDataTableProps) {
         </TableHeader>
         <TableBody>
           {data.map((item, idx) => {
-            const shortfall = item.feature_values?.shortfall ?? 0;
+            const shortfall = Number(item.feature_values?.shortfall ?? 0) || 0;
+            const restock = Number(item.feature_values?.replenishment_needs ?? 0) || 0;
+            const atRisk = item.feature_values?.shortage_risk === true || restock > 0;
             return (
             <TableRow key={idx}>
               <TableCell className="font-medium">
@@ -58,11 +61,13 @@ export function DemoDataTable({ data }: DemoDataTableProps) {
                 </span>
               </TableCell>
               <TableCell className="text-right">
-                {item.feature_values?.replenishment_needs?.toFixed(0) || "0"}
+                {restock.toFixed(0)}
               </TableCell>
               <TableCell>
                 {shortfall > 0 ? (
-                  <Badge variant="destructive">Low Stock</Badge>
+                  <Badge variant="destructive">Below Minimum</Badge>
+                ) : atRisk ? (
+                  <Badge className="bg-warning text-warning-foreground">Reorder Soon</Badge>
                 ) : (
                   <Badge variant="outline">Adequate</Badge>
                 )}

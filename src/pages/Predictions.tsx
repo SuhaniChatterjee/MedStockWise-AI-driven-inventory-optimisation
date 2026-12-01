@@ -15,6 +15,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Progress } from "@/components/ui/progress";
+import { latestPerItem } from "@/lib/latest-per-item";
 
 interface ModelInfo {
   model_version: string;
@@ -74,10 +75,11 @@ export default function Predictions() {
         .from("predictions")
         .select(`*, inventory_items(item_name)`)
         .order("created_at", { ascending: false })
-        .limit(10);
+        .limit(500);
       if (error) throw error;
 
-      return (data ?? []).map((p) => {
+      // Latest prediction per item (each run appends a row per item).
+      return latestPerItem(data ?? [], (p) => p.created_at).map((p) => {
         const joinedItem = p.inventory_items as { item_name: string } | null;
         return {
           item_id: p.item_id,

@@ -133,7 +133,11 @@ def temporal_split(X, y, frac=0.8):
 
 def train_lgbm(X_train, y_train, n_iter=25):
     tscv = TimeSeriesSplit(n_splits=3)
-    base = lgb.LGBMRegressor(objective="regression_l1", random_state=SEED, verbosity=-1, n_jobs=-1)
+    # n_jobs=1 on the estimator: the search below already parallelises across
+    # CV fits. Letting LightGBM ALSO spawn a thread per core inside each fit
+    # oversubscribes the CPU and deadlocks on CI runners (the weekly retrain
+    # hung until GitHub cancelled it). Single-threaded fits finish in ~30s.
+    base = lgb.LGBMRegressor(objective="regression_l1", random_state=SEED, verbosity=-1, n_jobs=1)
     param_dist = {
         "n_estimators": [200, 400, 600, 900],
         "learning_rate": [0.01, 0.03, 0.05, 0.08],

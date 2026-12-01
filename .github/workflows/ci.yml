@@ -38,6 +38,18 @@ jobs:
       - name: Run ML pipeline tests (no-leakage / reproducibility checks)
         run: python3 -m pytest ml/ -v
 
+  database:
+    name: RLS policy checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install pytest==7.4.0
+      - name: Replay migrations and assert tenant-isolation invariants
+        run: python3 -m pytest supabase/tests -v
+
   prediction-api:
     name: Prediction API tests
     runs-on: ubuntu-latest
@@ -49,3 +61,14 @@ jobs:
       - run: pip install -r services/prediction-api/requirements.txt pytest
       - name: Run serving tests (seasonal multiplier logic)
         run: python3 -m pytest services/prediction-api/ -v
+
+  edge-functions:
+    name: Edge functions typecheck (Deno)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: deno check
+        run: deno check supabase/functions/*/index.ts

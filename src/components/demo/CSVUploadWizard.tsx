@@ -32,7 +32,7 @@ export interface CSVPredictionResult {
   item_id: string;
   predicted_demand: number;
   confidence_score: number;
-  feature_values: Record<string, string>;
+  feature_values: Record<string, string | number | boolean | null>;
   feature_contributions: Record<string, number>;
   inventory_items: { item_name: string; item_type: string };
 }
@@ -143,7 +143,7 @@ export function CSVUploadWizard({ onPredictionsComplete }: CSVUploadWizardProps)
               current_stock: parseInt(rowData.current_stock),
               min_required: parseInt(rowData.min_required),
               max_capacity: parseInt(rowData.max_capacity),
-              avg_usage_per_day: parseInt(rowData.avg_usage_per_day),
+              avg_usage_per_day: parseFloat(rowData.avg_usage_per_day),
               restock_lead_time: parseInt(rowData.restock_lead_time),
               unit_cost: parseFloat(rowData.unit_cost),
               vendor_name: rowData.vendor_name || ''
@@ -156,8 +156,13 @@ export function CSVUploadWizard({ onPredictionsComplete }: CSVUploadWizardProps)
             item_id: `csv-${i}`,
             predicted_demand: data.estimated_demand,
             confidence_score: data.confidence ?? 0,
-            feature_values: rowData,
-            feature_contributions: data.feature_contributions,
+            feature_values: {
+              ...rowData,
+              shortfall: data.inventory_shortfall,
+              replenishment_needs: data.replenishment_needs,
+              shortage_risk: data.shortage_risk,
+            },
+            feature_contributions: { seasonal_multiplier: data.seasonal_multiplier },
             inventory_items: {
               item_name: rowData.item_name,
               item_type: rowData.item_type

@@ -4,7 +4,8 @@ import { corsHeaders, jsonResponse } from "../_shared/cors.ts";
 import { createServiceRoleClient, getHospitalId, requireUser, userHasAnyRole } from "../_shared/auth.ts";
 import { itemLikeSchema, parseOrError, uuidSchema } from "../_shared/validation.ts";
 import { sendAlertEmails } from "../_shared/email.ts";
-import { runMonitoring } from "../_shared/monitoring.ts";
+import { runMonitoring, type MonitorAlert } from "../_shared/monitoring.ts";
+import { maybeTriggerRetrain } from "../_shared/retrain.ts";
 
 const predictionInputSchema = z.object({
   item_id: uuidSchema.optional(),
@@ -41,7 +42,8 @@ function predictWithFallbackFormula(item: ItemLike, region: string): PredictionR
   return {
     estimated_demand,
     inventory_shortfall: Math.max(0, item.min_required - item.current_stock),
-    replenishment_needs: Math.max(0, estimated_demand - item.current_stock),
+    // Same rule as the ML service: cover lead-time demand and end at min_required.
+    replenishment_needs: Math.max(0, estimated_demand + item.min_required - item.current_stock),
     seasonal_multiplier: 1,
     demand_category: (item as { demand_category?: string }).demand_category ?? "general",
     region,
@@ -179,7 +181,7 @@ serve(async (req) => {
     }
 
     const predictions = [];
-    const alerts = [];
+    const alerts: MonitorAlert[] = [];
 
     for (const item of items) {
       const prediction = await predictItem(item, region);
@@ -221,6 +223,9 @@ serve(async (req) => {
             min_required: item.min_required,
             avg_usage_per_day: item.avg_usage_per_day,
             restock_lead_time: item.restock_lead_time,
+            shortfall: prediction.inventory_shortfall,
+            replenishment_needs: prediction.replenishment_needs,
+            shortage_risk: prediction.shortage_risk,
             model_source: prediction.model_source,
             demand_category: prediction.demand_category,
             region: prediction.region,
@@ -281,6 +286,11 @@ serve(async (req) => {
     const monitorAlerts = await runMonitoring(supabase, hospitalId, items);
     alerts.push(...monitorAlerts);
 
+    // Drift-triggered retraining: if monitoring saw demand drift, start the
+    // retrain workflow (rate-limited by a global cooldown; see retrain.ts).
+    const retrain = await maybeTriggerRetrain(supabase, hospitalId, monitorAlerts);
+    if (retrain.alert) alerts.push(retrain.alert);
+
     // Batch insert alerts
     if (alerts.length > 0) {
       await supabase.from('alerts_history').insert(alerts);
@@ -293,6 +303,7 @@ serve(async (req) => {
       success: true,
       predictions,
       alerts_generated: alerts.length,
+      retrain: { triggered: retrain.triggered, reason: retrain.reason },
       model_version: activeModel.model_version,
     });
   } catch (error) {
