@@ -19,6 +19,27 @@ serve(async (req) => {
       return jsonResponse({ error: "Only admins or inventory managers can seed data" }, 403);
     }
 
+    // { reset: true } (admins only) wipes THIS hospital's demo data first, so
+    // the demo can be brought back to a clean, current state before showing it.
+    const body = req.headers.get("content-length") === "0" ? {} : await req.json().catch(() => ({}));
+    const reset = (body as { reset?: unknown }).reset === true;
+    if (reset) {
+      const isAdmin = await userHasAnyRole(supabase, user.id, ["admin"]);
+      if (!isAdmin) {
+        return jsonResponse({ error: "Only admins can reset demo data" }, 403);
+      }
+      // Children first; every delete is scoped to the caller's hospital
+      // because the service-role key bypasses RLS.
+      for (const table of [
+        "alerts_history", "prediction_history", "predictions", "cost_optimization",
+        "usage_observations", "demand_baselines", "inventory_items",
+      ]) {
+        const { error: delError } = await supabase.from(table).delete().eq("hospital_id", hospitalId);
+        if (delError) throw delError;
+      }
+      console.log("Reset demo data for hospital", hospitalId);
+    }
+
     // Idempotency: skip if THIS HOSPITAL already has inventory data. Scoped
     // by hospital_id (not a global count) -- otherwise, once any one
     // hospital had seeded data, no other hospital could ever seed at all.
@@ -41,111 +62,25 @@ serve(async (req) => {
 
     console.log("Starting data seeding...");
 
-    // Vendor mapping from vendor_data.csv
-    const vendorMap: Record<string, string> = {
-      "V001": "MedSupplies Inc.",
-      "V002": "EquipMed Co.",
-      "V003": "HealthTools Ltd."
-    };
+    // Representative stock for a mid-sized hospital. Prices are per unit in
+    // USD; usage is units consumed per day; demand_category picks the
+    // seasonal curve the global model applies (general = no seasonality).
+    // Expiry dates are relative to the seeding date so the demo never shows
+    // long-expired stock.
+    const daysFromNow = (days: number) =>
+      new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 
-    // Real inventory data from inventory_data.csv (sample representative items)
     const inventoryItems = [
-      {
-        item_name: "Ventilator",
-        item_type: "Equipment",
-        current_stock: 2487,
-        min_required: 656,
-        max_capacity: 3556,
-        unit_cost: 5832.29,
-        avg_usage_per_day: 55,
-        restock_lead_time: 12,
-        vendor_name: "MedSupplies Inc.",
-        demand_category: "respiratory_airway"
-      },
-      {
-        item_name: "Surgical Mask",
-        item_type: "Equipment",
-        current_stock: 2371,
-        min_required: 384,
-        max_capacity: 5562,
-        unit_cost: 16062.98,
-        avg_usage_per_day: 470,
-        restock_lead_time: 6,
-        vendor_name: "MedSupplies Inc.",
-        demand_category: "respiratory_airway"
-      },
-      {
-        item_name: "IV Drip",
-        item_type: "Equipment",
-        current_stock: 2410,
-        min_required: 338,
-        max_capacity: 1013,
-        unit_cost: 15426.53,
-        avg_usage_per_day: 158,
-        restock_lead_time: 12,
-        vendor_name: "HealthTools Ltd.",
-        demand_category: "general"
-      },
-      {
-        item_name: "Gloves",
-        item_type: "Equipment",
-        current_stock: 2448,
-        min_required: 28,
-        max_capacity: 1314,
-        unit_cost: 2729.08,
-        avg_usage_per_day: 418,
-        restock_lead_time: 5,
-        vendor_name: "EquipMed Co.",
-        demand_category: "general"
-      },
-      {
-        item_name: "X-ray Machine",
-        item_type: "Consumable",
-        current_stock: 3298,
-        min_required: 231,
-        max_capacity: 3736,
-        unit_cost: 10669.37,
-        avg_usage_per_day: 244,
-        restock_lead_time: 2,
-        vendor_name: "MedSupplies Inc.",
-        demand_category: "general"
-      },
-      {
-        item_name: "Bandages",
-        item_type: "Consumable",
-        current_stock: 1850,
-        min_required: 500,
-        max_capacity: 2500,
-        unit_cost: 125.50,
-        avg_usage_per_day: 95,
-        restock_lead_time: 10,
-        vendor_name: "HealthTools Ltd.",
-        demand_category: "general"
-      },
-      {
-        item_name: "Syringes",
-        item_type: "Consumable",
-        current_stock: 2038,
-        min_required: 438,
-        max_capacity: 1131,
-        unit_cost: 744.10,
-        avg_usage_per_day: 207,
-        restock_lead_time: 15,
-        vendor_name: "EquipMed Co.",
-        demand_category: "general"
-      },
-      {
-        item_name: "Oxygen Tanks",
-        item_type: "Equipment",
-        current_stock: 180,
-        min_required: 200,
-        max_capacity: 500,
-        unit_cost: 8500.00,
-        avg_usage_per_day: 8,
-        restock_lead_time: 20,
-        vendor_name: "HealthTools Ltd.",
-        demand_category: "respiratory_airway"
-      }
+      { item_name: "N95 Respirator Masks", item_type: "Consumable", current_stock: 1800, min_required: 600, max_capacity: 4000, unit_cost: 1.2, avg_usage_per_day: 140, restock_lead_time: 7, vendor_name: "MedSupplies Inc.", demand_category: "respiratory_airway", expiry_date: daysFromNow(420) },
+      { item_name: "Salbutamol Inhalers", item_type: "Consumable", current_stock: 140, min_required: 120, max_capacity: 400, unit_cost: 4.8, avg_usage_per_day: 9, restock_lead_time: 14, vendor_name: "PharmaLink Ltd.", demand_category: "respiratory_airway", expiry_date: daysFromNow(200) },
+      { item_name: "Oxygen Cylinders (D-type)", item_type: "Equipment", current_stock: 45, min_required: 60, max_capacity: 120, unit_cost: 165, avg_usage_per_day: 6, restock_lead_time: 4, vendor_name: "EquipMed Co.", demand_category: "respiratory_airway", expiry_date: null },
+      { item_name: "Cetirizine 10 mg (strip of 10)", item_type: "Consumable", current_stock: 300, min_required: 200, max_capacity: 900, unit_cost: 0.25, avg_usage_per_day: 40, restock_lead_time: 7, vendor_name: "PharmaLink Ltd.", demand_category: "allergy", expiry_date: daysFromNow(25) },
+      { item_name: "Paracetamol 500 mg (strip of 10)", item_type: "Consumable", current_stock: 1200, min_required: 400, max_capacity: 2500, unit_cost: 0.35, avg_usage_per_day: 120, restock_lead_time: 7, vendor_name: "PharmaLink Ltd.", demand_category: "analgesic", expiry_date: daysFromNow(300) },
+      { item_name: "Surgical Gloves (box of 100)", item_type: "Consumable", current_stock: 420, min_required: 150, max_capacity: 800, unit_cost: 8.5, avg_usage_per_day: 35, restock_lead_time: 5, vendor_name: "MedSupplies Inc.", demand_category: "general", expiry_date: daysFromNow(540) },
+      { item_name: "Syringes 5 ml", item_type: "Consumable", current_stock: 2600, min_required: 1000, max_capacity: 5000, unit_cost: 0.15, avg_usage_per_day: 260, restock_lead_time: 6, vendor_name: "MedSupplies Inc.", demand_category: "general", expiry_date: daysFromNow(700) },
+      { item_name: "IV Infusion Sets", item_type: "Consumable", current_stock: 650, min_required: 250, max_capacity: 1200, unit_cost: 2.4, avg_usage_per_day: 55, restock_lead_time: 10, vendor_name: "HealthTools Ltd.", demand_category: "general", expiry_date: daysFromNow(400) },
+      { item_name: "Gauze Bandage Rolls", item_type: "Consumable", current_stock: 900, min_required: 300, max_capacity: 1500, unit_cost: 0.6, avg_usage_per_day: 70, restock_lead_time: 7, vendor_name: "HealthTools Ltd.", demand_category: "general", expiry_date: daysFromNow(900) },
+      { item_name: "Infusion Pumps", item_type: "Equipment", current_stock: 18, min_required: 12, max_capacity: 30, unit_cost: 1450, avg_usage_per_day: 0, restock_lead_time: 21, vendor_name: "EquipMed Co.", demand_category: "general", expiry_date: null },
     ];
 
     // Insert inventory items
@@ -223,7 +158,7 @@ serve(async (req) => {
       const predictions = insertedItems.map((item) => {
         const estimatedDemand = item.avg_usage_per_day * item.restock_lead_time;
         const inventoryShortfall = Math.max(0, item.min_required - item.current_stock);
-        const replenishmentNeeds = Math.max(0, item.max_capacity - item.current_stock);
+        const replenishmentNeeds = Math.max(0, estimatedDemand + item.min_required - item.current_stock);
 
         return {
           item_id: item.id,
@@ -245,11 +180,12 @@ serve(async (req) => {
             unit_cost: item.unit_cost,
             seed_placeholder: true
           },
-          feature_contributions: [
-            { name: "Avg_Usage_Per_Day", contribution: 45.0 },
-            { name: "Restock_Lead_Time", contribution: 30.0 },
-            { name: "Current_Stock", contribution: 15.0 }
-          ]
+          // No seasonal adjustment in the bootstrap formula -- same shape as
+          // run-predictions writes, so the UI renders both the same way.
+          feature_contributions: {
+            seasonal_multiplier: 1,
+            baseline_avg_usage_per_day: item.avg_usage_per_day,
+          }
         };
       });
 
@@ -268,7 +204,7 @@ serve(async (req) => {
       const dashboardPredictions = insertedItems.map((item) => {
         const estimatedDemand = item.avg_usage_per_day * item.restock_lead_time;
         const inventoryShortfall = Math.max(0, item.min_required - item.current_stock);
-        const replenishmentNeeds = Math.max(0, item.max_capacity - item.current_stock);
+        const replenishmentNeeds = Math.max(0, estimatedDemand + item.min_required - item.current_stock);
 
         return {
           item_id: item.id,
@@ -346,7 +282,7 @@ serve(async (req) => {
 
     return jsonResponse({
       success: true,
-      message: "Sample data seeded successfully",
+      message: reset ? "Demo data reset and re-seeded" : "Sample data seeded successfully",
       stats: {
         inventory_items: insertedItems?.length || 0,
         predictions: insertedItems?.length || 0,
